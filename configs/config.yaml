@@ -1,13 +1,46 @@
-# * this method should use python -m to make sure the hydra config is loaded correctly
-# hydra config
+# Every value here can be overridden from the command line, e.g.
+#   python -m project.main model.name=resnet18 train.max_epochs=50
+
+experiment: baseline   # used in the output path: logs/<experiment>/<time>
+seed: 42
+
+data:
+  name: dummy          # see build_dataset() in project/dataloader/dataset.py
+  num_classes: 3
+  in_channels: 3
+  img_size: 32
+  batch_size: 16
+  num_workers: 2
+  # only used by the dummy dataset
+  num_groups: 60
+  samples_per_group: 4
+
+model:
+  name: simple_cnn     # simple_cnn, or any torchvision ResNet such as resnet18
+  pretrained: false    # ImageNet weights, ResNet only
+
+optimizer:
+  lr: 1.0e-3
+  weight_decay: 1.0e-4
+
+train:
+  num_folds: 5
+  fold: null           # null runs every fold, an integer runs only that one
+  resume: null         # path of an interrupted run, logs/<experiment>/<time>
+  max_epochs: 10
+  patience: 5          # early stopping, in epochs
+  monitor: val/loss    # picks the best checkpoint and drives early stopping
+  monitor_mode: min    # min for a loss, max for a score such as val/f1
+  accelerator: auto    # auto, gpu, cpu, mps
+  devices: 1           # a count, or a list of GPU ids such as [0]
+  precision: 32-true   # 16-mixed or bf16-mixed for mixed precision
+  fast_dev_run: false  # true runs one batch per stage, for debugging
+
 hydra:
   run:
-    dir: ${train.log_path}
+    dir: logs/${experiment}/${now:%Y-%m-%d_%H-%M-%S}
   sweep:
-    dir: ${train.log_path}
-    subdir: ${train.experiment}/${train.clip_duration}_${train.uniform_temporal_subsample_num}/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    dir: logs/${experiment}/${now:%Y-%m-%d_%H-%M-%S}
+    subdir: ${hydra.job.num}
   job:
-    chdir: false 
-
-trian:
-  log_path: logs/
+    chdir: false
