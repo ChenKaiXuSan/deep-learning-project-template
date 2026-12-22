@@ -5,11 +5,13 @@ import numpy as np
 import pytest
 import torch
 from hydra import compose, initialize_config_dir
+from omegaconf import OmegaConf
 
 from project.cross_validation import make_folds
 from project.dataloader import DataModule, build_dataset
-from project.main import run
+from project.main import load_resumed_config, run
 from project.models import make_model
+from project.trainer import ClassifierModule
 
 CONFIG_DIR = str(Path(__file__).parents[1] / "configs")
 
@@ -77,3 +79,53 @@ def test_training_learns_and_saves_results(tmp_path):
 def test_fast_dev_run_on_a_single_fold(tmp_path):
     run(load_config("train.fast_dev_run=true", "train.fold=1"), tmp_path)
     assert [p.name for p in tmp_path.glob("fold_*")] == ["fold_1"]
+
+
+def test_resume_continues_an_interrupted_run(tmp_path, monkeypatch):
+    # The metric gets worse after the first epoch, so the best epoch is not the last one.
+    cfg = load_config(
+        "train.num_folds=2", "train.max_epochs=5", "train.monitor=lr", "train.monitor_mode=max"
+    )
+    epochs, best_scores = [], []
+    crash = True
+
+    def on_train_epoch_start(module):
+        epochs.append(module.current_epoch)
+        best_scores.append(module.trainer.checkpoint_callback.best_model_score)
+        if crash and len(epochs) == 5 + 3 + 1:  # all of fold 0, three epochs of fold 1
+            raise RuntimeError("interrupted")
+
+    def on_validation_epoch_end(module):
+        module.log("lr", module.trainer.optimizers[0].param_groups[0]["lr"])
+
+    monkeypatch.setattr(ClassifierModule, "on_train_epoch_start", on_train_epoch_start)
+    monkeypatch.setattr(ClassifierModule, "on_validation_epoch_end", on_validation_epoch_end)
+
+    with pytest.raises(RuntimeError, match="interrupted"):
+        run(cfg, tmp_path)
+    assert not (tmp_path / "fold_1" / "metrics.json").exists()
+    best_before = torch.load(tmp_path / "fold_1" / "checkpoints" / "best.ckpt")["epoch"]
+
+    crash = False
+    epochs.clear()
+    best_scores.clear()
+    run(cfg, tmp_path)
+
+    assert epochs == [3, 4]  # fold 0 is skipped, fold 1 continues
+    assert best_scores[0] is not None
+    assert torch.load(tmp_path / "fold_1" / "checkpoints" / "best.ckpt")["epoch"] == best_before
+    assert torch.load(tmp_path / "fold_1" / "checkpoints" / "last.ckpt")["epoch"] == 4
+    assert (tmp_path / "summary.csv").exists()
+
+
+def test_resume_uses_the_saved_config(tmp_path):
+    (tmp_path / ".hydra").mkdir()
+    OmegaConf.save(load_config("model.name=resnet18"), tmp_path / ".hydra" / "config.yaml")
+
+    overrides = [f"train.resume={tmp_path}", "data.num_workers=3"]
+    cfg = load_resumed_config(load_config(*overrides), overrides)
+    assert cfg.model.name == "resnet18"
+    assert cfg.data.num_workers == 3
+
+    with pytest.raises(ValueError, match="optimizer.lr"):
+        load_resumed_config(load_config(*overrides), [*overrides, "optimizer.lr=1"])

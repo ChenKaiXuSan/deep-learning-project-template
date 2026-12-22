@@ -9,6 +9,7 @@ What it gives you:
 - **K-fold cross-validation** with separate train, validation and test splits. Samples of the same subject or video never end up in two splits.
 - **One config file** for every setting, with command-line overrides and parameter sweeps.
 - **Saved results** for every run: the config, best checkpoints, TensorBoard logs, per-sample predictions, and a table with the mean and standard deviation over the folds.
+- **Resuming** of interrupted runs, without repeating finished folds.
 - **Tests and CI** that train a small model from start to finish.
 
 ## Quick start
@@ -58,7 +59,19 @@ python -m project.main -m experiment=lr_sweep optimizer.lr=0.001,0.01
 python -m project.main train.fast_dev_run=true train.fold=0
 ```
 
-Settings you will change most often:
+### Resume an interrupted run
+
+```bash
+python -m project.main train.resume=logs/baseline/2026-01-01_12-00-00
+```
+
+Finished folds are skipped, and the interrupted fold continues from its last completed epoch. The settings are read from the original run, so you don't need to repeat them. Only `train.accelerator`, `train.devices` and `data.num_workers` can be changed.
+
+Keep the run folder where it was created, because the checkpoints store its path. New results go into that folder, while the console log of the resumed session is saved in a new one. The data order differs after resuming, so the numbers will not match an uninterrupted run exactly.
+
+### Settings
+
+These are the ones you will change most often:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -67,6 +80,7 @@ Settings you will change most often:
 | `model.name` | `simple_cnn` | `simple_cnn`, or a torchvision ResNet such as `resnet18` |
 | `train.num_folds` | `5` | Number of folds |
 | `train.fold` | `null` | Run a single fold, or all of them with `null` |
+| `train.resume` | `null` | Folder of an interrupted run to continue |
 | `train.monitor` | `val/loss` | Metric that picks the best checkpoint. Set `train.monitor_mode=max` for scores such as `val/f1` |
 | `train.devices` | `1` | Number of devices, or a list of GPU ids |
 
@@ -78,7 +92,8 @@ logs/<experiment>/<time>/
 ├── main.log
 ├── summary.csv               <- Test metrics of every fold, with mean and std
 └── fold_0/
-    ├── checkpoints/best.ckpt
+    ├── checkpoints/          <- best.ckpt for testing, last.ckpt for resuming
+    ├── metrics.json          <- Written when the fold is finished
     ├── predictions.csv       <- index, label, pred and class probabilities
     └── tensorboard/
 ```

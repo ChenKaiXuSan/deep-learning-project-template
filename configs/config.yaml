@@ -26,6 +26,7 @@ optimizer:
 train:
   num_folds: 5
   fold: null           # null runs every fold, an integer runs only that one
+  resume: null         # path of an interrupted run, logs/<experiment>/<time>
   max_epochs: 10
   patience: 5          # early stopping, in epochs
   monitor: val/loss    # picks the best checkpoint and drives early stopping
